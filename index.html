@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>橋梁点検クイズ</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:#f1f5f9;color:#0f172a;line-height:1.6;padding-bottom:40px}
+header{background:#1e3a8a;color:#fff;padding:16px;text-align:center;font-weight:bold}
+main{max-width:600px;margin:0 auto;padding:16px}
+.card{background:#fff;border-radius:12px;padding:20px;margin-bottom:16px;box-shadow:0 2px 8px #0001}
+.hidden{display:none!important}
+.row{display:flex;justify-content:space-between;gap:8px;font-weight:bold;font-size:.9rem;margin-bottom:8px}
+.bar{background:#e2e8f0;height:14px;border-radius:7px;overflow:hidden}
+#bar{background:#16a34a;height:100%;width:0}
+button,input{font:inherit;color:inherit;width:100%;border-radius:10px;border:2px solid #cbd5e1;background:#fff;padding:13px;margin-bottom:12px}
+button{font-weight:bold;cursor:pointer}
+button.primary{background:#1e3a8a;border-color:#1e3a8a;color:#fff}
+button.accent{background:#b45309;border-color:#b45309;color:#fff}
+button.danger{background:#dc2626;border-color:#dc2626;color:#fff}
+.choice{text-align:left}
+.choice.ok{background:#dcfce7;border-color:#16a34a}
+.choice.ng{background:#fee2e2;border-color:#dc2626}
+#q-text{font-size:1.15rem;font-weight:bold;margin-bottom:18px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:left;word-break:break-all}
+.tabs{display:flex;gap:8px}
+</style>
+</head>
+<body>
+<header>🌉 橋梁点検クイズ</header>
+<main>
+<section id="home">
+  <div class="card">
+    <div class="row"><span>総合習得度</span><span id="mastered"></span></div>
+    <div class="bar"><div id="bar"></div></div>
+  </div>
+  <button class="accent" onclick="start('attack10')">⚡ 10問タイムアタック</button>
+  <button class="primary" onclick="start('all100')">🏆 100問全問制覇チャレンジ</button>
+  <button class="danger" onclick="start('review')">🔥 間違えた問題を復習（<span id="wrong">0</span>問）</button>
+  <button onclick="showRanking('attack10')">👑 みんなのランキング</button>
+  <div class="card">
+    <p><b>📚 章別トレーニング</b></p>
+    <button onclick="start('ch1')">第1章：橋の仕組みと部材の名称</button>
+    <button onclick="start('ch2')">第2章：主な損傷の種類と原因</button>
+    <button onclick="start('ch3')">第3章：点検のルール・診断・安全管理</button>
+  </div>
+  <button onclick="resetProgress()">学習履歴をリセットする</button>
+</section>
+
+<section id="quiz" class="hidden">
+  <div class="card">
+    <div class="row"><span id="chapter"></span></div>
+    <div class="row"><span id="progress"></span><span id="timer"></span></div>
+    <div id="q-text"></div>
+    <div id="choices"></div>
+    <div id="feedback" class="hidden">
+      <p id="judge"></p>
+      <p id="exp" style="margin-bottom:12px"></p>
+      <button class="primary" onclick="next()">次へ ➔</button>
+    </div>
+  </div>
+  <button onclick="if(confirm('中断してトップに戻りますか？'))goHome()">中断する</button>
+</section>
+
+<section id="result" class="hidden">
+  <div class="card">
+    <h2 id="res-score"></h2>
+    <p id="res-time" style="margin-bottom:12px"></p>
+    <div id="submit-box">
+      <input id="name" placeholder="ニックネーム" maxlength="15">
+      <button id="send" class="accent" onclick="submitScore()">ランキングに登録する</button>
+    </div>
+    <button class="primary" onclick="goHome()">トップへ戻る</button>
+  </div>
+</section>
+
+<section id="ranking" class="hidden">
+  <div class="card">
+    <div class="tabs">
+      <button id="tab-attack10" onclick="showRanking('attack10')">10問</button>
+      <button id="tab-all100" onclick="showRanking('all100')">100問</button>
+    </div>
+    <p id="rank-msg"></p>
+    <table><thead><tr><th>順位</th><th>名前</th><th>正解</th><th>タイム</th></tr></thead><tbody id="rank-body"></tbody></table>
+  </div>
+  <button onclick="goHome()">トップへ戻る</button>
+</section>
+</main>
+
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbzxC7umHoLj7zrFIC2Owru14IE8be_59OvBCedENzkG6PbKE_SAojqXmCKOi1YfKu8UTQ/exec';
+const $ = id => document.getElementById(id);
+let questions = [], quiz = [], index = 0, score = 0, mode = '', startTime = 0, elapsed = 0, timer = null, rankMode = '';
+
+function load(key) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function store(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+let mastered = load('bridge_mastered'), wrong = load('bridge_wrong');
+
+function parse(text) {
+  const list = [];
+  let chapter = '', q = null;
+  const push = () => { if (q && q.q && q.c[q.a - 1] !== undefined) list.push(q); q = null; };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\t+/g, ' ').trim();
+    if (!line) continue;
+    const head = line.match(/^第\s*(\d+)\s*問$/);
+    if (line.startsWith('■')) { push(); chapter = line.replace(/^■\s*/, ''); }
+    else if (head) { push(); q = { id: Number(head[1]), ch: chapter, q: '', c: [], a: 0, exp: '' }; }
+    else if (!q) continue;
+    else if (line.startsWith('正解')) {
+      const m = line.match(/^正解[：:]\s*([1-4])\s*(?:[（(]解説[：:]\s*(.*)[）)])?/);
+      if (m) { q.a = Number(m[1]); q.exp = m[2] || ''; }
+    }
+    else if (/^[1-4][.．]/.test(line)) q.c.push(line.replace(/^[1-4][.．]\s*/, ''));
+    else if (!q.q) q.q = line;
+  }
+  push();
+  return list;
+}
+
+function shuffle(a) {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function view(id) {
+  ['home', 'quiz', 'result', 'ranking'].forEach(v => $(v).classList.toggle('hidden', v !== id));
+  window.scrollTo(0, 0);
+}
+function updateHome() {
+  const n = mastered.length, total = questions.length;
+  $('mastered').textContent = n + ' / ' + total + ' 問';
+  $('bar').style.width = (total ? n / total * 100 : 0) + '%';
+  $('wrong').textContent = wrong.length;
+}
+function goHome() { clearInterval(timer); updateHome(); view('home'); }
+const fmt = s => {
+  const t = Math.round(s * 10);
+  return String(Math.floor(t / 600)).padStart(2, '0') + ':' + String(Math.floor(t / 10) % 60).padStart(2, '0') + '.' + t % 10;
+};
+
+function start(m) {
+  const filters = {
+    review: q => wrong.includes(q.id),
+    ch1: q => q.id <= 25,
+    ch2: q => q.id > 25 && q.id <= 60,
+    ch3: q => q.id > 60
+  };
+  let pool = shuffle(filters[m] ? questions.filter(filters[m]) : questions);
+  if (m === 'attack10') pool = pool.slice(0, 10);
+  if (!pool.length) return alert(m === 'review' ? '復習する問題はありません' : '問題データがありません');
+  mode = m; quiz = pool; index = 0; score = 0;
+  startTime = Date.now();
+  clearInterval(timer);
+  timer = setInterval(() => $('timer').textContent = fmt((Date.now() - startTime) / 1000), 100);
+  view('quiz');
+  render();
+}
+
+function render() {
+  const q = quiz[index];
+  $('chapter').textContent = q.ch;
+  $('progress').textContent = (index + 1) + ' / ' + quiz.length + ' 問';
+  $('q-text').textContent = 'Q' + q.id + '. ' + q.q;
+  $('feedback').classList.add('hidden');
+  $('choices').innerHTML = '';
+  // 選択肢の順番も毎回入れ替える
+  shuffle(q.c.map((text, i) => ({ text, ok: i === q.a - 1 }))).forEach((c, i) => {
+    const b = document.createElement('button');
+    b.className = 'choice';
+    b.textContent = (i + 1) + '. ' + c.text;
+    b.dataset.ok = c.ok ? '1' : '';
+    b.onclick = () => answer(b, c.ok);
+    $('choices').appendChild(b);
+  });
+}
+
+function answer(button, ok) {
+  const q = quiz[index];
+  for (const b of $('choices').children) {
+    b.disabled = true;
+    if (b.dataset.ok) b.classList.add('ok');
+  }
+  wrong = wrong.filter(id => id !== q.id);
+  if (ok) { score++; if (!mastered.includes(q.id)) mastered.push(q.id); }
+  else { button.classList.add('ng'); wrong.push(q.id); mastered = mastered.filter(id => id !== q.id); }
+  store('bridge_mastered', JSON.stringify(mastered));
+  store('bridge_wrong', JSON.stringify(wrong));
+  $('judge').textContent = ok ? '〇 正解！' : '× 不正解';
+  $('exp').textContent = '【解説】' + q.exp;
+  $('feedback').classList.remove('hidden');
+  if (index === quiz.length - 1) { clearInterval(timer); elapsed = (Date.now() - startTime) / 1000; $('timer').textContent = fmt(elapsed); }
+}
+
+function next() {
+  if (++index < quiz.length) return render();
+  $('res-score').textContent = quiz.length + '問中 ' + score + '問正解';
+  $('res-time').textContent = 'クリアタイム：' + fmt(elapsed);
+  $('submit-box').classList.toggle('hidden', mode !== 'attack10' && mode !== 'all100');
+  $('send').disabled = false;
+  $('send').textContent = 'ランキングに登録する';
+  view('result');
+}
+
+async function getRanking(m) {
+  const res = await fetch(API + '?mode=' + m + '&t=' + Date.now());
+  const list = await res.json();
+  if (!Array.isArray(list)) throw new Error('形式エラー');
+  // 正解数が多い順、同じならタイムが短い順に並べる
+  return list.filter(r => !r.mode || r.mode === m)
+    .sort((a, b) => Number(b.score) - Number(a.score) || Number(a.time) - Number(b.time));
+}
+
+async function submitScore() {
+  const name = $('name').value.trim();
+  if (!name) return alert('ニックネームを入力してください');
+  const record = { mode, name, score, time: Number(elapsed.toFixed(1)) };
+  const button = $('send');
+  button.disabled = true;
+  button.textContent = '送信中...';
+  try {
+    // GASの返事は読まずに送る
+    await fetch(API, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(record)
+    });
+  } catch (e) {
+    button.disabled = false;
+    button.textContent = 'もう一度登録する';
+    return alert('送信できませんでした。通信状態を確認してください。');
+  }
+  // 二重登録を防ぐため、送信できたらボタンは押せないままにする
+  try {
+    const list = await getRanking(record.mode);
+    const found = list.some(r => String(r.name) === name && Number(r.score) === record.score && Math.abs(Number(r.time) - record.time) < 0.05);
+    button.textContent = found ? '登録完了！' : '送信しました（ランキングで確認してください）';
+  } catch (e) {
+    button.textContent = '送信しました（ランキングで確認してください）';
+  }
+}
+
+async function showRanking(m) {
+  rankMode = m;
+  view('ranking');
+  ['attack10', 'all100'].forEach(t => $('tab-' + t).className = t === m ? 'primary' : '');
+  $('rank-body').innerHTML = '';
+  $('rank-msg').textContent = '読み込み中...';
+  try {
+    const list = await getRanking(m);
+    if (rankMode !== m) return;
+    $('rank-body').innerHTML = '';
+    $('rank-msg').textContent = list.length ? '' : 'まだ記録がありません';
+    list.slice(0, 30).forEach((r, i) => {
+      const tr = $('rank-body').insertRow();
+      [(i + 1) + '位', r.name, r.score + '問', fmt(Number(r.time))]
+        .forEach(v => tr.insertCell().textContent = v);
+    });
+  } catch (e) {
+    if (rankMode === m) $('rank-msg').textContent = 'ランキングを読み込めませんでした。GASの公開設定を確認してください。';
+  }
+}
+
+function resetProgress() {
+  if (!confirm('学習履歴をすべてリセットしますか？')) return;
+  mastered = []; wrong = [];
+  store('bridge_mastered', '[]');
+  store('bridge_wrong', '[]');
+  updateHome();
+}
+
+// questions.js は「文章」として読み込む（` の付け忘れがあっても動く）
+async function init() {
+  $('mastered').textContent = '読み込み中...';
+  try {
+    const res = await fetch('questions.js', { cache: 'no-store' });
+    if (!res.ok) throw new Error('questions.js が見つかりません（' + res.status + '）。ファイル名と置き場所を確認してください。');
+    questions = parse(await res.text());
+    if (!questions.length) throw new Error('questions.js に問題がありません。中身が保存されているか確認してください。');
+    updateHome();
+    if (questions.length !== 100) alert('読み込めた問題は ' + questions.length + ' 問です。questions.js の抜けを確認してください。');
+  } catch (e) {
+    $('mastered').textContent = '読み込み失敗';
+    alert(e.message);
+  }
+}
+init();
+</script>
+</body>
+</html>
